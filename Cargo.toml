@@ -1,0 +1,42 @@
+[package]
+name = "ldlt-sql"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+description = "Deterministic no_std zero-dependency read-only SQLite 3 query engine"
+repository = "https://github.com/jpeckenpaugh/ldlt-sql"
+documentation = "https://docs.rs/ldlt-sql"
+readme = "README.md"
+keywords = ["sqlite", "database", "no_std", "deterministic", "read-only"]
+categories = ["no-std", "database", "parser-implementations"]
+include = [
+    "src/**/*.rs",
+    "tests/**/*.rs",
+    "tests/fixtures/fixture.sql",
+    "tests/fixtures/happy_v0.db",
+    "tests/fixtures/grail.db",
+    "docs/**/*.md",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+]
+
+[features]
+default = []
+shell = []
+
+[lib]
+name = "ldlt_sql"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ldlt-sql"
+path = "src/main.rs"
+
+[[bin]]
+name = "ldlt-sql-shell"
+path = "src/bin/shell.rs"
+required-features = ["shell"]
+
+[dependencies]
