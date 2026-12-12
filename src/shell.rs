@@ -499,12 +499,8 @@ fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || hay.len() < needle.len() {
         return None;
     }
-    for i in 0..=hay.len() - needle.len() {
-        if &hay[i..i + needle.len()] == needle {
-            return Some(i);
-        }
-    }
-    None
+    hay.windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn parse_json_string(bytes: &[u8], i: usize) -> Option<(String, usize)> {

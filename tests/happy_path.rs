@@ -297,8 +297,8 @@ fn neq_operator_filters_out_equal_values() {
     let db = fixture_db();
     let res = execute(&db, "t=users,f=users.role<>admin").expect("query should run");
     assert_eq!(res.row_count, 6);
-    for i in 0..res.row_count {
-        assert_ne!(res.rows[i].values[2], Value::Text("admin"));
+    for row in res.rows.iter().take(res.row_count) {
+        assert_ne!(row.values[2], Value::Text("admin"));
     }
 
     let res = execute(&db, "t=users,f=users.id<>1").expect("query should run");
