@@ -1,11 +1,29 @@
 # ldlt-sql
 
-A deterministic, `no_std`, zero-dependency **read-only SQLite 3 query engine**.
+A deterministic, `#![no_std]`, zero-dependency **read-only SQLite 3 query sandbox for AI Agents and WebAssembly runtimes**.
 
-It reads real SQLite database files directly — header, `sqlite_schema`, table
-B-trees, and records — and answers a bounded command language as deterministic
-JSON. It does not link SQLite, use a third-party parser, allocate for the core
-engine, or maintain mutable database state.
+`ldlt-sql` reads real SQLite 3 database files directly from a byte slice—header, `sqlite_schema`, table B-trees, and records—and executes a bounded command language with guaranteed read-only isolation, static memory/output bounds, and byte-for-byte reproducible JSON responses. It does not link SQLite, use third-party runtime crates, allocate in the core engine, or allow mutable database state.
+
+## Architecture & Evidence Map
+
+| File | Role |
+|---|---|
+| [src/agent_tool.rs](src/agent_tool.rs) | AI agent tool manifest (`tool_manifest_json`), schema/FK grounding snapshot (`inspect_for_agent`), and guarded two-phase execution (`agent_execute`) |
+| [src/lib.rs](src/lib.rs) | `#![no_std]`, `#![forbid(unsafe_code)]` SQLite 3 B-tree/record reader, bounded command parser, validator, executor, and deterministic JSON renderer |
+| [src/main.rs](src/main.rs) | Native CLI binary (`ldlt-sql`) |
+| [tests/agent_tool_contract.rs](tests/agent_tool_contract.rs) | Multi-turn AI agent discovery, schema grounding, self-correction, byte-budget, and `config/bounds.toml` parity tests |
+| [tests/grail.rs](tests/grail.rs) | Real-world multi-table GRAIL fixture parity tests (schema, filters, paging, generic FK joins, cap enforcement) |
+| [config/bounds.toml](config/bounds.toml) | Canonical compile-time safety bounds manifest (verified by tests against `src/lib.rs`) |
+| [Dockerfile](Dockerfile) | Reproducible offline container build (`cargo test --all-features --offline` + `wasm32-unknown-unknown`) |
+| [.github/workflows/ci.yml](.github/workflows/ci.yml) | CI pipeline running `fmt`, `clippy`, unit/integration tests, WASM build, and `cargo package` verification |
+
+## Why Bounded Execution Matters for AI Agents
+
+Autonomous LLM agents querying databases via tool calls face three recurring failure modes that `ldlt-sql` eliminates structurally:
+
+1. **Prompt-injected data mutation:** Because `ldlt-sql` is a read-only B-tree page reader with no write path, WAL, or transaction layer, `INSERT`/`UPDATE`/`DELETE`/`DROP`/`ALTER` attempts are structurally impossible and rejected deterministically with `ERR_WRITE_FORBIDDEN`.
+2. **Context-window blowup & OOM:** Fixed compile-time bounds ([config/bounds.toml](config/bounds.toml)) cap tables (`16`), columns (`24`), rows per result (`16`), cell payloads (`8 KiB`), B-tree depth (`16`), and JSON output (`256 KiB`), plus per-call `AgentBudget { max_rows, max_bytes }`.
+3. **Cartesian join denial-of-service:** Joins are intentionally restricted to a single hop (`max_join_hops = 1`) over a unique declared foreign key (`t=<left>+<right>`), preventing $O(N^k)$ cartesian blowups in autonomous agent loops while returning structured remediation hints (`ERR_UNBOUNDED_JOIN`) for self-correction.
 
 ## Install
 
@@ -14,9 +32,33 @@ engine, or maintain mutable database state.
 ldlt-sql = "0.1"
 ```
 
-The library name is `ldlt_sql`. The core has no external crate dependencies.
+The library name is `ldlt_sql`. The core has zero external crate dependencies.
 
 ## Quick start
+
+### AI Agent Tooling API (`#![no_std]`)
+
+```rust
+use ldlt_sql::{agent_execute, inspect_for_agent, tool_manifest_json, AgentBudget, MAX_JSON_OUT};
+
+let db = std::fs::read("tests/fixtures/grail.db").unwrap();
+let mut out = [0u8; MAX_JSON_OUT];
+
+// 1. Emit OpenAI / MCP-compatible tool schema
+let n = tool_manifest_json(&mut out).unwrap();
+assert!(core::str::from_utf8(&out[..n]).unwrap().contains("\"ldlt_sql_query\""));
+
+// 2. Ground the agent with tables, columns, foreign keys, and active bounds
+let n = inspect_for_agent(&db, &mut out).unwrap();
+assert!(core::str::from_utf8(&out[..n]).unwrap().contains("\"foreign_keys\""));
+
+// 3. Execute untrusted agent tool calls with dry-run check and row/byte budgets
+let budget = AgentBudget { max_rows: 5, max_bytes: 32 * 1024 };
+let n = agent_execute(&db, "t=repo+anchor,n=3", budget, &mut out).unwrap();
+assert!(core::str::from_utf8(&out[..n]).unwrap().contains("\"ok\":true"));
+```
+
+### Core Engine & CLI
 
 ```rust
 use ldlt_sql::{execute_to_json, MAX_JSON_OUT};
@@ -29,13 +71,11 @@ let json = core::str::from_utf8(&out[..n]).unwrap();
 assert!(json.contains("\"ok\":true"));
 ```
 
-The native CLI reads a file and prints the same JSON:
-
 ```sh
 cargo run --quiet --bin ldlt-sql -- tests/fixtures/happy_v0.db "t=users,a=select"
 ```
 
-The interactive shell is behind the `shell` feature:
+The optional interactive shell is behind the `shell` feature:
 
 ```sh
 cargo run --features shell --bin ldlt-sql-shell -- tests/fixtures/happy_v0.db
@@ -48,51 +88,24 @@ t=<table>                          select all rows
 t=<table>,a=select                 explicit select
 t=<table>,a=describe               column descriptions
 t=<table>,a=rels                   foreign-key relations
-t=<left>+<right>                   bounded FK inner equi-join
+t=<left>+<right>                   bounded single-hop FK inner equi-join
 f=<table>.<column><op><value>      ~  ~~  ==  <>  <  >
 n=<limit>,o=<offset>               bounded paging
 a=schema                           schema listing
-a=check                            plan/validate without scanning
+a=check                            dry-run plan/validate without scanning
 a=manual                           database-specific ABI
 a=hello                            engine manual
 ```
 
-Examples:
-
-```sh
-ldlt-sql app.db "a=schema"
-ldlt-sql app.db "t=users,a=describe"
-ldlt-sql app.db "t=users+posts,n=3"
-ldlt-sql app.db "t=users,f=users.name~~ada"
-```
-
 ## Properties
 
-- `#![no_std]` core, `#![forbid(unsafe_code)]`
-- zero third-party runtime crates
-- fixed-capacity schema, row, payload, and output buffers
-- explicit `parse → validate → execute` phases
-- deterministic errors and stable JSON
-- no writes, WAL, journal, transactions, planner, or index use
-- one bounded two-table inner equi-join on declared foreign keys
+- `#![no_std]` core, `#![forbid(unsafe_code)]`, zero third-party runtime crates
+- Fixed-capacity schema, row, payload, and output buffers (see [config/bounds.toml](config/bounds.toml))
+- Explicit `parse → validate → execute` phases with structured error codes and remediation hints
+- Deterministic, byte-for-byte reproducible JSON output
+- Targets native Rust and `wasm32-unknown-unknown`
 
-Bounds:
-
-```text
-16 tables, 24 columns, 16 rows per result,
-64-byte names, 1 KiB text values, 8 KiB cell payloads,
-16-level B-tree depth, 256 KiB JSON output
-```
-
-## Features
-
-| Feature | Effect |
-|---|---|
-| `shell` | Enables the alloc-using completion/shell module and the `ldlt-sql-shell` binary |
-
-The core engine does not need `shell` or `alloc`.
-
-## Testing
+## Testing & Reproducibility
 
 ```sh
 cargo test
@@ -102,21 +115,15 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo build --target wasm32-unknown-unknown
 ```
 
-The suite covers the happy path, schema and FK introspection, filters, paging,
-joins, command validation, the engine manual, shell completion, and GRAIL
-parity.
+Offline container verification:
 
-## Scope
-
-This is a bounded reader, not a general SQLite replacement. It is intended for
-small, clean, checkpointed database files and deterministic inspection or
-diffing. Unsupported SQL features are reported as explicit errors.
+```sh
+docker build -t ldlt-sql .
+```
 
 ## Lineage
 
-Extracted from `lodalite-sql-livive-net`, the LodaLite SQL appliance. The engine
-behavior is unchanged; this crate adds the `ldlt-sql` package identity, feature
-boundary, packaging, and CI.
+Extracted from `lodalite-sql-livive-net`, the LodaLite SQL appliance.
 
 ## License
 

@@ -4,11 +4,11 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.70"
 license = "MIT"
-description = "Deterministic no_std zero-dependency read-only SQLite 3 query engine"
+description = "Deterministic no_std zero-dependency read-only SQLite 3 query sandbox for AI agents and WASM"
 repository = "https://github.com/jpeckenpaugh/ldlt-sql"
 documentation = "https://docs.rs/ldlt-sql"
 readme = "README.md"
-keywords = ["sqlite", "database", "no_std", "deterministic", "read-only"]
+keywords = ["sqlite", "ai-agents", "no_std", "wasm", "deterministic"]
 categories = ["no-std", "database", "parser-implementations"]
 include = [
     "src/**/*.rs",
@@ -16,6 +16,7 @@ include = [
     "tests/fixtures/fixture.sql",
     "tests/fixtures/happy_v0.db",
     "tests/fixtures/grail.db",
+    "config/bounds.toml",
     "docs/**/*.md",
     "README.md",
     "LICENSE",

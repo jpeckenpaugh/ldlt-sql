@@ -1,0 +1,19 @@
+# Canonical compile-time safety bounds for ldlt-sql.
+# Verified against src/lib.rs and src/agent_tool.rs by tests/agent_tool_contract.rs.
+
+[sandbox]
+read_only = true
+no_std = true
+forbid_unsafe = true
+max_join_hops = 1
+
+[bounds]
+max_tables = 16
+max_columns = 24
+max_rows = 16
+max_name_bytes = 64
+max_text_bytes = 1024
+max_sql_bytes = 4096
+max_cell_payload_bytes = 8192
+max_btree_depth = 16
+max_json_bytes = 262144

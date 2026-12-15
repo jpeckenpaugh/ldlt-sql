@@ -1,12 +1,19 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! Deterministic, no_std, zero-dependency read-only SQLite 3 query engine (v0 happy path).
+//! Deterministic, `#![no_std]`, zero-dependency read-only SQLite 3 query sandbox.
 //!
-//! Scope (happy path):
+//! Designed for deterministic inspection, WebAssembly runtimes, and untrusted AI agent
+//! tool calls where read-only isolation, static memory/output bounds, and byte-for-byte
+//! reproducibility are required.
+//!
+//! Scope:
 //! - Reads a clean, checkpointed SQLite 3 database file from a byte slice.
-//! - Supports one command: `t=<table>,a=select` (select all rows, one table).
-//! - Scans table B-trees in rowid order and decodes records.
-//! - Produces deterministic JSON output.
+//! - Supports bounded inspection (`a=schema`, `a=describe`, `a=rels`, `a=manual`, `a=hello`),
+//!   dry-run validation (`a=check`), single-table selects, and two-table inner equi-joins
+//!   on declared foreign keys (`t=<left>+<right>`), with filters (`f=`) and paging (`n=`, `o=`).
+//! - Scans table B-trees in rowid order and decodes records into deterministic JSON.
+//! - Provides an agent tool surface (`agent_tool`) with tool manifest generation,
+//!   schema grounding snapshots, and guarded two-phase execution.
 //!
 //! Assumptions / limits (explicit):
 //! - Database file is provided as a complete in-memory byte slice.
@@ -17,8 +24,11 @@
 //! - Supported storage classes: NULL, INTEGER, REAL, TEXT, BLOB.
 //! - BLOB values are rendered in JSON as SQL-style hex strings: `"x'...'"` (lowercase hex).
 
+pub mod agent_tool;
 #[cfg(feature = "shell")]
 pub mod shell;
+
+pub use agent_tool::{agent_execute, inspect_for_agent, tool_manifest_json, AgentBudget};
 
 pub const MAX_TABLES: usize = 16;
 pub const MAX_COLUMNS: usize = 24;
@@ -122,7 +132,7 @@ impl Error {
             Error::UnsupportedAction => "unsupported action (supported: select,schema,describe,rels,manual,check,plan,validate)",
             Error::MalformedCommand => "malformed command (expected t=<table|left+right>[,a=<action>][,f=<table>.<col><op><value>][,n=<limit>][,o=<offset>])",
             Error::MalformedFilter => "malformed filter (expected f=<table>.<column><op><value>, ops: ~ ~~ == <> < >)",
-            Error::UnsupportedJoin => "unsupported join (only two-table inner equi-join t=users+posts is supported)",
+            Error::UnsupportedJoin => "unsupported join (only two-table inner equi-join on a unique declared foreign key is supported)",
             Error::TooManyTables => "too many tables (bounded capacity exceeded)",
             Error::TooManyColumns => "too many columns (bounded capacity exceeded)",
             Error::TooManyRows => "too many rows (bounded capacity exceeded)",
@@ -2664,7 +2674,7 @@ impl<'a> JsonWriter<'a> {
         &self.buf[..self.len]
     }
 
-    fn push_byte(&mut self, b: u8) -> Result<(), Error> {
+    pub(crate) fn push_byte(&mut self, b: u8) -> Result<(), Error> {
         if self.len >= self.buf.len() {
             return Err(Error::OutputTooSmall);
         }
@@ -2673,14 +2683,14 @@ impl<'a> JsonWriter<'a> {
         Ok(())
     }
 
-    fn push_str(&mut self, s: &str) -> Result<(), Error> {
+    pub(crate) fn push_str(&mut self, s: &str) -> Result<(), Error> {
         for &b in s.as_bytes() {
             self.push_byte(b)?;
         }
         Ok(())
     }
 
-    fn push_json_string(&mut self, s: &str) -> Result<(), Error> {
+    pub(crate) fn push_json_string(&mut self, s: &str) -> Result<(), Error> {
         self.push_byte(b'"')?;
         for ch in s.chars() {
             match ch {
